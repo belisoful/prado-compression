@@ -42,6 +42,25 @@ on a machine with only the command, and the reverse.
 Prado core keeps an inert `Prado\IO\Compression\TXzCompressor` stub that throws
 `TNotSupportedException`; installing this package provides the working codec.
 
+## Limiting the decompressed length
+
+`decompress()` takes a maximum length in bytes, as every Prado codec does. Data that decompresses
+to more raises a `TIOException` with the code `compression_output_too_large`; 0, the default, is
+no limit. Pass one for data from an untrusted source:
+
+```php
+$data = TGzipFallbackCompressor::decompress($untrusted, 10 * 1024 * 1024);
+```
+
+| Backend | Where decoding stops |
+|---------|----------------------|
+| Command, every codec | The command is stopped at the first size check past the maximum; checks run every 10 ms |
+| `zlib`, `zstd`, `brotli` extension | Within a few MiB of the maximum |
+| `bz2` extension | After the block that passes the maximum, at most about 46 MiB |
+| `xz` extension | At the end: `xzdecode()` has no limit, so the maximum bounds the result and not the memory |
+
+For untrusted xz data, `TXzFallbackCompressor` in `CliOnly` mode stops early.
+
 ## Backend selection
 
 Each codec selects between its two backends through a static `BackendMode` property that holds
@@ -152,8 +171,9 @@ Set the command backend up safely:
    as above.
 
 5. **Limit the output of untrusted input.** Decompression can expand a small input enormously,
-   and the command writes its output to the staging directory before PHP reads it. Set a limit
-   so a decompression bomb cannot fill the disk:
+   and the command writes its output to the staging directory before PHP reads it. Pass a
+   [maximum length](#limiting-the-decompressed-length) to `decompress()`, or set a limit for
+   every run of a codec's command, so a decompression bomb cannot fill the disk:
 
    ```php
    TXzFallbackCompressor::setMaxOutputSize(64 * 1024 * 1024);
@@ -162,7 +182,8 @@ Set the command backend up safely:
    A command that passes the limit is stopped and the call raises a `TIOException`. The size is
    checked every 10 ms, so the file can pass the limit by what the command writes in that time.
    The default is no limit. The limit is per codec class and does not apply to the native
-   backend, which writes no files and is bound by `memory_limit`.
+   backend, which writes no files. When a call also has a maximum length, the smaller of the two
+   applies.
 
 6. **Keep sensitive data off the command path.** For data that must never touch disk, install
    the extension and set the codec to `PhpOnly`; the mode guarantees the command, and with it
@@ -204,22 +225,17 @@ file name or time in the header.
 
 ### Input acceptance across backends
 
-Both backends reject data that is not their format, an empty input, and trailing data after a
-gzip member, and both read every stream of a concatenated bzip2 file, as `pbzip2` and `lbzip2`
-write. This needs a Prado checkout that includes
-[pradosoft/prado#1453](https://github.com/pradosoft/prado/pull/1453); one locked to an earlier
-`dev-master` keeps the more lenient core decoding. Two bzip2 cases differ:
+Both backends reject data that is not their format and an empty input. Both reject trailing
+data after a gzip member, and both read every stream of a concatenated bzip2 file, as `pbzip2`
+and `lbzip2` write. Two cases differ:
 
-- **A stream cut off after a block ends.** `bzdecompress()` and the stream filter do not report
-  a missing end-of-stream marker, so the native backend returns the blocks decoded so far, while
-  the `bzip2` command rejects the stream.
-- **Bytes that are not a stream, after concatenated streams.** The native backend raises a
-  `TIOException`, because the filter reports them as corruption. The command ignores them, as
-  both backends do after a single stream.
-
-So a `PhpFirst` bzip2 codec may accept a truncated stream that the same codec in `CliOnly`
-rejects. Verify a checksum or length of your own where a truncated bzip2 stream must be
-detected regardless of backend.
+- **A truncated zstd stream, or data after its first frame.** `zstd_uncompress()` returns the
+  data decoded so far and reports no error, and it reads only the first frame
+  ([pradosoft/prado#1760](https://github.com/pradosoft/prado/issues/1760)). The `zstd` command
+  rejects a truncated stream and reads every frame. Use `CliOnly` where that matters, or verify
+  a checksum or length of your own. The other codecs reject a truncated stream on both backends.
+- **Bytes that are not a stream, after the last bzip2 stream.** The native backend raises a
+  `TIOException`, and the `bzip2` command ignores them.
 
 ## Prado integration
 
@@ -267,7 +283,8 @@ Each message is an ICU MessageFormat pattern, as Prado formats every file messag
 ## Requirements
 
 - PHP 8.2+ (CI covers 8.2 through 8.5), as Prado 4.4 requires
-- `pradosoft/prado` 4.4 (the `Prado\IO\Compression` codecs landed in 4.4)
+- `pradosoft/prado` 4.4, or a `dev-master` that includes
+  [pradosoft/prado#1773](https://github.com/pradosoft/prado/pull/1773)
 
 ## Install
 

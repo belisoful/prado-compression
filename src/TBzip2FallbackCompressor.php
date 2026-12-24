@@ -29,9 +29,8 @@ namespace Prado\IO\Compression;
  * defaults to {@see TBzip2Compressor::DEFAULT_BLOCK_SIZE}, so the command is given the block
  * size explicitly rather than left to choose its own.
  *
- * Concatenated streams, as written by `pbzip2` and `lbzip2`, decode in full on both backends:
- * `bzdecompress()` stops at the end of the first stream, so {@see decode()} reads input that
- * holds a further stream through the `bzip2.decompress` stream filter.
+ * Concatenated streams, as written by `pbzip2` and `lbzip2`, decode in full on both backends,
+ * and both reject a stream cut off before its end.
  *
  * @author Brad Anderson <belisoful@icloud.com>
  * @since 1.0.0
@@ -45,12 +44,6 @@ class TBzip2FallbackCompressor extends TBzip2Compressor
 
 	/** The highest bzip2 block size. */
 	public const MAX_BLOCK_SIZE = 9;
-
-	/** The start of a stream: its header, then a block or the end-of-stream magic. */
-	private const STREAM_START_PATTERN = '/BZh[1-9](?:\x31\x41\x59\x26\x53\x59|\x17\x72\x45\x38\x50\x90)/';
-
-	/** The error number of bzip2 for corrupt data. */
-	private const BZ_DATA_ERROR = -4;
 
 	/**
 	 * Compresses with the backend the {@see getBackendMode() BackendMode} selects.
@@ -67,45 +60,14 @@ class TBzip2FallbackCompressor extends TBzip2Compressor
 	/**
 	 * Decompresses with the backend the {@see getBackendMode() BackendMode} selects.
 	 * @param string $data The bzip2 bytes.
-	 * @throws \Prado\Exceptions\TIOException When the selected backend cannot decompress the data.
+	 * @param int $maxLength The largest decompressed length in bytes, or 0 or less for no limit.
+	 * @throws \Prado\Exceptions\TIOException When the selected backend cannot decompress the data,
+	 *   or it decompresses to more than $maxLength bytes.
 	 * @return string The raw bytes.
 	 */
-	public static function decompress(string $data): string
+	public static function decompress(string $data, int $maxLength = 0): string
 	{
-		return static::usePhpBackend() ? parent::decompress($data) : static::cliDecompress($data);
-	}
-
-	/**
-	 * The native decompression backend.  Input that holds a stream start after the first
-	 * stream's header decodes through the filter; a stream start that is only a coincidence
-	 * in the compressed bytes decodes to the same result.  Corruption in any stream is an
-	 * error, and so are bytes that are not a stream after concatenated streams, which the
-	 * filter cannot tell from corruption; after a single stream such bytes are ignored.
-	 * @param string $data The bzip2 bytes.
-	 * @return int|string The raw bytes, or a bzip2 error number on failure.
-	 */
-	protected static function decode(string $data): string|int
-	{
-		$first = parent::decode($data);
-		if (!is_string($first) || !preg_match(self::STREAM_START_PATTERN, $data, offset: 4)) {
-			return $first;
-		}
-		$stream = fopen('php://memory', 'w+b');
-		fwrite($stream, $data);
-		rewind($stream);
-		stream_filter_append($stream, 'bzip2.decompress', STREAM_FILTER_READ, ['concatenated' => true]);
-		$failed = false;
-		set_error_handler(function () use (&$failed) {
-			$failed = true;
-			return true;
-		});
-		try {
-			$result = stream_get_contents($stream);
-		} finally {
-			restore_error_handler();
-			fclose($stream);
-		}
-		return ($failed || !is_string($result)) ? self::BZ_DATA_ERROR : $result;
+		return static::usePhpBackend() ? parent::decompress($data, $maxLength) : static::cliDecompress($data, $maxLength);
 	}
 
 	/**

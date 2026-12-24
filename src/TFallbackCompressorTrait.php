@@ -57,7 +57,8 @@ use Prado\TPropertyValue;
  * - A shutdown function removes the staging files of a run ended by a fatal error, where
  *   `finally` does not execute, as a memory limit reached while reading a large output.
  * - The static {@see setMaxOutputSize() MaxOutputSize} property stops a command whose output
- *   exceeds a limit, the guard against a decompression bomb filling the staging disk.
+ *   exceeds a limit, the guard against a decompression bomb filling the staging disk.  The
+ *   maximum length of a `decompress()` call stops the command the same way.
  *
  * @author Brad Anderson <belisoful@icloud.com>
  * @since 1.1.0
@@ -214,11 +215,12 @@ trait TFallbackCompressorTrait
 	 * docblock lists what it adds.
 	 * @param string[] $args The argument vector after the command name.
 	 * @param string $input The bytes to feed to the command.
+	 * @param int $maxLength The largest output in bytes, or 0 or less for no limit.
 	 * @throws TIOException When the command is missing, cannot start, exits non-zero, or
-	 *   exceeds the output limit, or a staging file cannot be written or read.
+	 *   exceeds $maxLength or the output limit, or a staging file cannot be written or read.
 	 * @return string The command's standard output.
 	 */
-	protected static function cliRun(array $args, string $input): string
+	protected static function cliRun(array $args, string $input, int $maxLength = 0): string
 	{
 		$command = static::cliResolveCommand();
 		if ($command === null) {
@@ -237,7 +239,7 @@ trait TFallbackCompressorTrait
 			if (!is_resource($process)) {
 				throw new TIOException('clicompressor_process_failed', static::NAME, $command);
 			}
-			$exit = self::cliWait($process, $stdout);
+			$exit = self::cliWait($process, $stdout, $maxLength);
 			if ($exit !== 0) {
 				throw new TIOException('clicompressor_command_failed', static::NAME, $command, $exit, trim((string) @file_get_contents($stderr)));
 			}
@@ -255,15 +257,23 @@ trait TFallbackCompressorTrait
 	}
 
 	/**
-	 * Waits for a command to finish, enforcing {@see getMaxOutputSize() MaxOutputSize}.
+	 * Waits for a command to finish, stopping it when its output exceeds the smaller of the
+	 * call's maximum length and {@see getMaxOutputSize() MaxOutputSize}.  The exception names
+	 * the limit that was passed; at equal limits it is the call's.
 	 * @param resource $process The command's process.
 	 * @param string $stdout The staging file of the command's standard output.
-	 * @throws TIOException When the output exceeds the limit.
+	 * @param int $maxLength The largest output of the call in bytes, or 0 or less for no limit.
+	 * @throws TIOException When the output exceeds a limit.
 	 * @return int The command's exit code.
 	 */
-	private static function cliWait($process, string $stdout): int
+	private static function cliWait($process, string $stdout, int $maxLength): int
 	{
 		$limit = static::getMaxOutputSize();
+		$error = 'fallbackcompressor_output_too_large';
+		if ($maxLength > 0 && ($limit === null || $maxLength <= $limit)) {
+			$limit = $maxLength;
+			$error = 'compression_output_too_large';
+		}
 		if ($limit === null) {
 			return proc_close($process);   // blocks until the command finishes; the file descriptors need no draining
 		}
@@ -273,7 +283,7 @@ trait TFallbackCompressorTrait
 			if ((int) @filesize($stdout) > $limit) {
 				proc_terminate($process);
 				proc_close($process);
-				throw new TIOException('fallbackcompressor_output_too_large', static::NAME, $limit);
+				throw new TIOException($error, static::NAME, $limit);
 			}
 			if (!$status['running']) {
 				proc_close($process);

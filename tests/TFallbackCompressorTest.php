@@ -15,6 +15,7 @@ use Prado\IO\Compression\TBrotliCompressor;
 use Prado\IO\Compression\TBrotliFallbackCompressor;
 use Prado\IO\Compression\TBzip2Compressor;
 use Prado\IO\Compression\TBzip2FallbackCompressor;
+use Prado\IO\Compression\TFallbackCompressorMode;
 use Prado\IO\Compression\TGzipCompressor;
 use Prado\IO\Compression\TGzipFallbackCompressor;
 use Prado\IO\Compression\TZstdCompressor;
@@ -172,41 +173,71 @@ class TFallbackCompressorTest extends CompressorTestCase
 	}
 
 	/**
-	 * `bzdecompress()` stops at the first stream, which would silently lose the rest of a
-	 * `pbzip2` or `lbzip2` file, so both backends have to read every stream.
+	 * The bzip2 backends, for the tests that hold both to the same input.
+	 * @return array<string, array{0: string}>
 	 */
-	public function testBzip2ReadsConcatenatedStreamsOnBothBackends(): void
+	public static function bzip2BackendProvider(): array
 	{
-		$this->skipWithoutBz2();
-		$streams = bzcompress('first-') . bzcompress('second-') . bzcompress('third');
-		self::assertSame('first-second-third', TBzip2FallbackCompressor::decompress($streams), 'The default backend reads every stream.');
-		self::assertSame('first-second-third', static::invoke(TBzip2FallbackCompressor::class, 'decode', $streams), 'The native backend reads every stream.');
-		if ($this->onPath('bzip2')) {
-			self::assertSame('first-second-third', static::invoke(TBzip2FallbackCompressor::class, 'cliDecompress', $streams), 'The command reads every stream.');
-		}
-		$large = random_bytes(2000000);
-		self::assertSame($large . $large, static::invoke(TBzip2FallbackCompressor::class, 'decode', bzcompress($large) . bzcompress($large)), 'Large streams decode in full.');
-	}
-
-	public function testBzip2CorruptionInALaterStreamIsAnError(): void
-	{
-		$this->skipWithoutBz2();
-		$second = bzcompress(str_repeat('second stream ', 100));
-		$corrupt = bzcompress('first-') . substr_replace($second, 'XXXXXX', (int) (strlen($second) / 2), 6);
-		self::assertIsNotString(static::invoke(TBzip2FallbackCompressor::class, 'decode', $corrupt), 'No stream is silently dropped.');
+		return ['extension' => [TFallbackCompressorMode::PhpOnly], 'command' => [TFallbackCompressorMode::CliOnly]];
 	}
 
 	/**
-	 * Without a second stream the filter is not involved, and the bytes after the stream are
-	 * ignored, as the command does.  A stream start inside the data changes nothing.
+	 * Every stream of a `pbzip2` or `lbzip2` file decodes, and an empty stream among them
+	 * hides nothing after it.
+	 * @dataProvider bzip2BackendProvider
+	 * @param string $mode
 	 */
-	public function testBzip2SingleStreamDecodesAsBefore(): void
+	public function testBzip2ReadsConcatenatedStreams(string $mode): void
+	{
+		$this->useBzip2($mode);
+		$large = random_bytes(2000000);
+		foreach ([['first-', 'second-', 'third'], ['', 'after empty'], ['a', '', 'b', ''], [$large, $large]] as $i => $parts) {
+			$streams = implode('', array_map('bzcompress', $parts));
+			self::assertSame(implode('', $parts), TBzip2FallbackCompressor::decompress($streams), "Sequence {$i} decodes in full.");
+		}
+	}
+
+	/**
+	 * @dataProvider bzip2BackendProvider
+	 * @param string $mode
+	 */
+	public function testBzip2RejectsADamagedStream(string $mode): void
+	{
+		$this->useBzip2($mode);
+		$code = $mode === TFallbackCompressorMode::PhpOnly ? 'builtincompressor_decompress_failed' : 'clicompressor_command_failed';
+		$blocks = bzcompress(random_bytes(250000), 1);
+		$second = bzcompress(str_repeat('second stream ', 100));
+		$damaged = [
+			'cut off after a block' => substr($blocks, 0, -5),
+			'corrupt later stream' => bzcompress('first-') . substr_replace($second, 'XXXXXX', (int) (strlen($second) / 2), 6),
+			'cut off later stream' => bzcompress('first-') . substr($second, 0, -1),
+			'not a stream' => 'not a bzip2 stream',
+		];
+		foreach ($damaged as $data) {
+			$this->assertThrowsIOCode($code, fn () => TBzip2FallbackCompressor::decompress($data));
+		}
+	}
+
+	public function testBzip2StreamStartInsideTheDataChangesNothing(): void
+	{
+		$this->useBzip2(TFallbackCompressorMode::PhpOnly);
+		$magic = 'BZh91AY&SY inside the data ' . "\x17\x72\x45\x38\x50\x90";
+		self::assertSame($magic, TBzip2FallbackCompressor::decompress(bzcompress($magic)));
+	}
+
+	private function useBzip2(string $mode): void
 	{
 		$this->skipWithoutBz2();
-		self::assertSame('only', static::invoke(TBzip2FallbackCompressor::class, 'decode', bzcompress('only') . 'JUNK'));
-		$magic = "BZh91AY&SY inside the data rE8P";
-		self::assertSame($magic, static::invoke(TBzip2FallbackCompressor::class, 'decode', bzcompress($magic)));
-		self::assertIsNotString(static::invoke(TBzip2FallbackCompressor::class, 'decode', 'not a bzip2 stream'));
+		if ($mode === TFallbackCompressorMode::CliOnly && !$this->onPath('bzip2')) {
+			self::markTestSkipped('The bzip2 command is not available.');
+		}
+		TBzip2FallbackCompressor::setBackendMode($mode);
+	}
+
+	protected function tearDown(): void
+	{
+		TBzip2FallbackCompressor::setBackendMode(null);
+		parent::tearDown();
 	}
 
 	/**

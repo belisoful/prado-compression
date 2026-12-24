@@ -5,6 +5,29 @@ All notable changes to `belisoful/prado-compression` are documented in this file
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `decompress()` takes a maximum output length on every codec, as Prado's `ICompressor` now
+  declares ([pradosoft/prado#1701](https://github.com/pradosoft/prado/pull/1701)). The command
+  backend stops the command when its output passes the maximum or `setMaxOutputSize()`, whichever
+  is smaller.
+
+### Changed
+
+- Requires a Prado 4.4 that includes
+  [pradosoft/prado#1773](https://github.com/pradosoft/prado/pull/1773).
+- `TBzip2FallbackCompressor` uses the bzip2 decoder of Prado on the native backend. It rejects a
+  truncated stream, as the command does, and rejects trailing data after a single stream, which
+  it ignored.
+
+### Fixed
+
+- The codecs load with the current Prado 4.4. Their `decompress()` and `decode()` lacked the
+  maximum length parameter, which is a fatal error in PHP.
+- `TBzip2FallbackCompressor` no longer loses the data after an empty stream on the native backend.
+
 ## [1.2.0] - 2026-11-08
 
 ### Added

@@ -49,9 +49,10 @@ class TCliMarkerGzipCompressor extends TGzipFallbackCompressor
 	/**
 	 * Returns the marker instead of decompressing.
 	 * @param string $data The compressed bytes.
+	 * @param int $maxLength The largest decompressed length in bytes, which is ignored.
 	 * @return string The marker.
 	 */
-	protected static function cliDecompress(string $data): string
+	protected static function cliDecompress(string $data, int $maxLength = 0): string
 	{
 		return self::CLI_MARKER;
 	}

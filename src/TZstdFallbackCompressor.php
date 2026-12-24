@@ -48,12 +48,14 @@ class TZstdFallbackCompressor extends TZstdCompressor
 	/**
 	 * Decompresses with the backend the {@see getBackendMode() BackendMode} selects.
 	 * @param string $data The zstd bytes.
-	 * @throws \Prado\Exceptions\TIOException When the selected backend cannot decompress the data.
+	 * @param int $maxLength The largest decompressed length in bytes, or 0 or less for no limit.
+	 * @throws \Prado\Exceptions\TIOException When the selected backend cannot decompress the data,
+	 *   or it decompresses to more than $maxLength bytes.
 	 * @return string The raw bytes.
 	 */
-	public static function decompress(string $data): string
+	public static function decompress(string $data, int $maxLength = 0): string
 	{
-		return static::usePhpBackend() ? parent::decompress($data) : static::cliDecompress($data);
+		return static::usePhpBackend() ? parent::decompress($data, $maxLength) : static::cliDecompress($data, $maxLength);
 	}
 
 	/**

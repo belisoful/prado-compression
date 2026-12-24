@@ -79,12 +79,14 @@ class TXzFallbackCompressor extends TBuiltinCompressor
 	/**
 	 * Decompresses with the backend the {@see getBackendMode() BackendMode} selects.
 	 * @param string $data The compressed bytes.
-	 * @throws \Prado\Exceptions\TIOException When the selected backend cannot decompress the data.
+	 * @param int $maxLength The largest decompressed length in bytes, or 0 or less for no limit.
+	 * @throws \Prado\Exceptions\TIOException When the selected backend cannot decompress the data,
+	 *   or it decompresses to more than $maxLength bytes.
 	 * @return string The decompressed bytes.
 	 */
-	public static function decompress(string $data): string
+	public static function decompress(string $data, int $maxLength = 0): string
 	{
-		return static::usePhpBackend() ? parent::decompress($data) : static::cliDecompress($data);
+		return static::usePhpBackend() ? parent::decompress($data, $maxLength) : static::cliDecompress($data, $maxLength);
 	}
 
 	/**
@@ -114,11 +116,14 @@ class TXzFallbackCompressor extends TBuiltinCompressor
 	}
 
 	/**
-	 * The native decompression backend, `xzdecode()` of the `xz` extension.
+	 * The native decompression backend, `xzdecode()` of the `xz` extension.  The function
+	 * takes no output limit, so {@see decompress()} checks the maximum length after the
+	 * whole stream is decoded: it bounds the result, not the memory the decode takes.
 	 * @param string $data The compressed bytes.
+	 * @param int $maxLength The largest decompressed length in bytes (checked by the caller).
 	 * @return false|int|string The decompressed bytes, or a non-string on failure.
 	 */
-	protected static function decode(string $data): string|int|false
+	protected static function decode(string $data, int $maxLength): string|int|false
 	{
 		$decode = static::DECODE_FUNCTION;
 		return @$decode($data);

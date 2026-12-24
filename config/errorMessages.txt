@@ -24,6 +24,7 @@
 ;     clicompressor_command_missing			  (TCliCompressorTrait)
 ;     clicompressor_process_failed			  (TCliCompressorTrait)
 ;     clicompressor_command_failed			  (TCliCompressorTrait)
+;     compression_output_too_large			  (TBuiltinCompressor, TCliCompressorTrait)
 ;
 ; Do not restate a core key here.  A registered file is read after the framework's messages.txt
 ; and overrides it, so a duplicate would silently replace the framework text.  Add a key below
